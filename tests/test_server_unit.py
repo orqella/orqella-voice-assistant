@@ -21,6 +21,21 @@ from engine.config import Config  # noqa: E402
 
 
 class VoiceServerTests(unittest.TestCase):
+    def test_transcription_test_cannot_run_a_command(self):
+        request = mock.Mock(path="/api/transcribe")
+        request.read_json.return_value = {"audio": "YWJj"}
+        with mock.patch.object(server, "require_python"), \
+                mock.patch.object(server, "transcribe", return_value="turn on light"), \
+                mock.patch.object(server, "match_route") as match, \
+                mock.patch.object(server, "execute") as execute:
+            server.Handler.do_POST(request)
+            match.assert_not_called()
+            execute.assert_not_called()
+        status, result = request.send_json.call_args.args
+        self.assertEqual(status, 200)
+        self.assertEqual(result["transcript"], "turn on light")
+        self.assertEqual(result["actions"], [])
+
     def setUp(self) -> None:
         self.temp = tempfile.TemporaryDirectory()
         self.root = Path(self.temp.name)

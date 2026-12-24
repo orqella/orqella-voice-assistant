@@ -839,7 +839,7 @@ class Handler(BaseHTTPRequestHandler):
             if self.path == "/api/voice-api/restart":
                 stop_api()
                 return self.send_json(200, start_api())
-            if self.path == "/api/voice":
+            if self.path in ("/api/voice", "/api/transcribe"):
                 require_python()
                 payload = self.read_json()
                 audio = str(payload.get("audio") or "")
@@ -859,6 +859,8 @@ class Handler(BaseHTTPRequestHandler):
                     Path(path).unlink(missing_ok=True)
                 if not transcript:
                     return self.send_json(200, {"transcript": "", "kind": "say", "say": "I didn't hear anything.", "actions": []})
+                if self.path == "/api/transcribe":
+                    return self.send_json(200, {"transcript": transcript, "say": "Test only. No command sent.", "actions": []})
                 route = match_route(transcript)
                 if route and not route.get("enabled", True):
                     return self.send_json(200, {"transcript": transcript, "kind": "say", "say": f"{route['name']} is disabled.", "actions": [], "route": route})

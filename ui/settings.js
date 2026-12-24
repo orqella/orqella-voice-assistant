@@ -127,6 +127,26 @@
   }
 
   async function toggle(keys, enabled) {
+    if (context.paused || $("routes").inert) return renderRoutes();
+    if (enabled) {
+      // Keep the displayed state authoritative until the helper acknowledges.
+      renderRoutes();
+      const dialog = $("enableReview");
+      const reviewed = routes;
+      $("routeHost").textContent = `Runs on ${context.node?.name || "this computer"}. Check any linked devices before enabling.`;
+      $("routeTargets").replaceChildren(...keys.map(key => {
+        const item = routeByKey(key)?.item;
+        const li = document.createElement("li");
+        li.textContent = `${item?.name || key}: ${item?.detail || item?.description || "Target unspecified. Check configuration."}`;
+        return li;
+      }));
+      dialog.returnValue = "";
+      dialog.showModal();
+      await new Promise(resolve => dialog.addEventListener("close", resolve, { once: true }));
+      if (context.paused || reviewed !== routes || dialog.returnValue !== "enable") return renderRoutes();
+    }
+    $("routes").inert = true;
+    $("refresh").disabled = true;
     try {
       const result = await backend("/api/toggle", "POST", { keys, enabled });
       const disabled = new Set(result.disabled || []);
@@ -135,7 +155,11 @@
       }
       renderRoutes();
     } catch (error) {
-      setStatus(error.message || "Could not update route", "bad");
+      renderRoutes();
+      setStatus("Route change unconfirmed. Refresh routes before trying again.", "bad");
+    } finally {
+      $("routes").inert = false;
+      $("refresh").disabled = false;
     }
   }
 
@@ -306,6 +330,10 @@
   $("run").onclick = startAgent;
   window.orqella.ready((ctx) => {
     context = ctx;
+    window.orqella.onContext?.(next => {
+      context = next;
+      if (next.paused && $("enableReview").open) $("enableReview").close("cancel");
+    });
     loadSetup();
     loadRoutes(true);
   });

@@ -267,3 +267,5 @@ textarea:focus { border-color: var(--focus-border); }
   white-space: pre-wrap;
   margin: 0;
 }
+#enableReview { max-width: min(90%, 32rem); background: var(--panel); color: var(--ink); overflow-wrap: anywhere; }
+#enableReview button { min-height: 44px; }

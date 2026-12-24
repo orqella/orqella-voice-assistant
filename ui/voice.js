@@ -8,6 +8,36 @@
   let attempt = 0;
   let startTimer = 0;
   let stopTimer = 0;
+  let mode = "hold";
+  let interruption = 0;
+  const access = () => !Array.isArray(context.module?.granted_permissions) ||
+    ["backend", "media.record"].every(p => context.module.granted_permissions.includes(p));
+
+  function controls() {
+    const active = recording || starting;
+    $("voiceCancel").hidden = !active;
+    $("voiceTest").textContent = active && mode === "test" ? "Stop & test transcription" : "Test microphone";
+    $("voiceTap").textContent = active && mode === "tap" ? "Stop & send" : "Tap to talk";
+    const blocked = busy || context.paused || !access();
+    $("voiceTest").disabled = blocked || starting || (active && mode !== "test");
+    $("voiceTap").disabled = blocked || starting || (active && mode !== "tap");
+    $("voiceButton").disabled = blocked || (active && mode !== "hold");
+  }
+
+  function discard() {
+    if (!recording && !starting) return;
+    pressed = false;
+    if (recording) {
+      setRecording(false);
+      busy = true;
+      window.orqella.call("media.record.stop", {}).catch(() => {}).finally(() => {
+        busy = false;
+        controls();
+      });
+    }
+    controls();
+    setStatus("Cancelled. No command sent.");
+  }
 
   const START_TIMEOUT_MS = 35000;
   const CLIP_TIMEOUT_MS = 15000;
@@ -35,12 +65,13 @@
       button.classList.toggle("is-recording", active);
       button.setAttribute("aria-pressed", String(active));
     }
-    if (!busy) setLabel(active ? "Listening… release" : "Hold to talk");
+    if (!busy) setLabel(active && mode === "hold" ? "Listening… release" : "Hold to talk");
   };
 
   async function start() {
-    if (recording || starting || busy) return;
+    if (recording || starting || busy || context.paused) return;
     starting = true;
+    controls();
     const id = ++attempt;
     setStatus("Requesting microphone…");
     const waitTimer = window.setTimeout(() => {
@@ -55,6 +86,7 @@
       attempt += 1;
       starting = false;
       pressed = false;
+      controls();
       window.clearTimeout(waitTimer);
       // Release the microphone if the request completed after the timeout.
       window.orqella.call("media.record.stop", {}).catch(() => {});
@@ -66,13 +98,14 @@
       if (id !== attempt) return;
       if (!pressed) {
         try { await window.orqella.call("media.record.stop", {}); } catch {}
-        setStatus("Hold the button, speak, then release.");
+        setStatus("Recording discarded. No command sent.");
         return;
       }
       window.clearTimeout(startTimer);
       startTimer = 0;
       setRecording(true);
-      setStatus("Listening… release to send.");
+      setStatus(mode === "hold" ? "Listening… release to send." :
+        mode === "test" ? "Listening for a test. Stop to transcribe without sending a command." : "Listening… stop to send.");
     } catch (error) {
       window.clearTimeout(waitTimer);
       if (id === attempt) {
@@ -84,6 +117,7 @@
         window.clearTimeout(startTimer);
         startTimer = 0;
         starting = false;
+        controls();
       }
     }
   }
@@ -97,6 +131,9 @@
     const button = $("voiceButton");
     if (button) button.disabled = true;
     busy = true;
+    controls();
+    const testing = mode === "test";
+    const epoch = interruption;
     const id = ++attempt;
     stopTimer = window.setTimeout(() => {
       if (id !== attempt) return;
@@ -104,7 +141,8 @@
       busy = false;
       if (button) button.disabled = false;
       setLabel("Hold to talk");
-      setStatus("The voice assistant did not answer in time. Try again.", "bad");
+      controls();
+      setStatus(testing ? "Transcription timed out." : "Delivery unknown. Check the target before repeating the command.", "bad");
     }, ANSWER_TIMEOUT_MS);
     try {
       const clip = await withTimeout(
@@ -112,26 +150,29 @@
         CLIP_TIMEOUT_MS,
         "The microphone did not return a recording.",
       );
-      if (id !== attempt) return;
+      if (id !== attempt || context.paused || !access() || document.hidden || epoch !== interruption) {
+        if (id === attempt && !context.paused && access()) setStatus("Interrupted. No command sent.");
+        return;
+      }
       if (!clip?.size || clip.size < 600) {
         setStatus("That was too short.", "bad");
         return;
       }
       const result = await window.orqella.call("backend.request", {
         method: "POST",
-        path: "/api/voice",
+        path: testing ? "/api/transcribe" : "/api/voice",
         body: { audio: clip.audio, mime: clip.mime },
       });
-      if (id !== attempt) return;
+      if (id !== attempt || epoch !== interruption || !access()) return;
       render(result);
     } catch (error) {
-      if (id === attempt) setStatus(error?.message || "Voice assistant failed.", "bad");
+      if (id === attempt) setStatus(testing ? "Test unavailable. Check the voice engine and microphone." : "Delivery unknown. Check the target before repeating the command.", "bad");
     } finally {
       if (id === attempt) {
         window.clearTimeout(stopTimer);
         stopTimer = 0;
         busy = false;
-        if (button) button.disabled = false;
+        controls();
         setLabel("Hold to talk");
       }
     }
@@ -154,15 +195,20 @@
     if (!button) return;
     let touchActive = false;
 
-    const begin = () => {
-      if (busy || starting || recording) return;
+    const begin = (next = "hold") => {
+      if (busy || starting || recording || context.paused || !access()) return;
+      mode = next;
       pressed = true;
       void start();
     };
     const end = () => {
-      if (!pressed && !recording) return;
+      if (mode !== "hold" || (!pressed && !recording)) return;
       void stop();
     };
+    $("voiceCancel").onclick = discard;
+    $("voiceTest").onclick = () => recording ? stop() : begin("test");
+    $("voiceTap").onclick = () => recording ? stop() : begin("tap");
+    document.addEventListener("keydown", event => { if (event.key === "Escape") discard(); });
 
     // Touch events are handled separately from pointer events. On iOS Safari a
     // long press otherwise starts the native text selection/loupe and can
@@ -185,7 +231,7 @@
       event.preventDefault();
       if (!touchActive) return;
       touchActive = false;
-      end();
+      if (mode === "hold") discard();
     }, { passive: false });
 
     button.addEventListener("pointerdown", (event) => {
@@ -202,11 +248,11 @@
     });
     button.addEventListener("pointercancel", (event) => {
       if (event.pointerType === "touch") return;
-      end();
+      if (mode === "hold") discard();
     });
     button.addEventListener("lostpointercapture", (event) => {
       if (event.pointerType === "touch") return;
-      end();
+      if (mode === "hold" && pressed) discard();
     });
 
     for (const type of ["contextmenu", "dragstart", "selectstart"]) {
@@ -226,20 +272,35 @@
     });
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return;
-      pressed = false;
-      void stop();
+      interruption++;
+      discard();
+      if (busy) setStatus("Interrupted. Check the target before repeating a command.");
     });
 
     window.orqella.ready(async (ctx) => {
       context = ctx;
+      $("voiceSteps").textContent = `${ctx.node?.name || "This computer"} · Test microphone → Test transcription → Add a command in app settings.`;
+      controls();
+      window.orqella.onContext?.(next => {
+        context = next;
+        if (next.paused || !access()) {
+          interruption++;
+          discard();
+          $("voiceExchange").hidden = true;
+          $("voiceTranscript").textContent = $("voiceReply").textContent = "";
+          setStatus(next.paused ? "Access paused. Check the target before repeating a command." : "Review microphone and helper access in Apps.");
+        } else if (!recording && !busy && !starting) setStatus("Connected. Test the microphone or start a new command.");
+        controls();
+      });
+      if (!access() || context.paused) return setStatus("Review microphone and helper access in Apps.");
       try {
         const status = await window.orqella.call("backend.request", { method: "GET", path: "/api/status" });
-        if (pressed || starting || recording || busy) return;
+        if (attempt || context.paused || !access()) return;
         if (status.ready) setStatus("Ready.");
         else if (status.job === "running") setStatus("Setting up voice engine…");
         else setStatus("Voice engine setup required.", "bad");
       } catch (error) {
-        if (pressed || starting || recording || busy) return;
+        if (attempt || context.paused || !access()) return;
         setStatus(error.message || "Voice assistant unavailable.", "bad");
       }
     });

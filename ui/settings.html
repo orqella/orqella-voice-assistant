@@ -15,8 +15,18 @@
   <div class="va-head"><span class="va-status" id="status">Loading routes…</span><button class="ghost" id="refresh" type="button">Refresh</button></div>
   <p class="va-note">Open Details to see a route's phrases and action. Config-defined routes can be deleted; engine routes can be disabled.</p>
   <div class="va-routes" id="routes"></div>
+  <dialog id="enableReview" aria-labelledby="enableTitle">
+    <h2 id="enableTitle">Enable commands?</h2>
+    <p id="routeHost"></p>
+    <ul id="routeTargets"></ul>
+    <form method="dialog" class="va-actions">
+      <button value="cancel" autofocus>Cancel</button>
+      <button value="enable">Enable commands</button>
+    </form>
+  </dialog>
   <section class="va-agent">
     <h2>Add routes</h2>
+    <label for="prompt">Describe the commands and their targets</label>
     <textarea id="prompt" placeholder="Describe the voice routes to add or change…"></textarea>
     <div class="va-actions"><button id="run" type="button">Ask agent</button><span id="agentStatus"></span></div>
     <pre id="agentLog" hidden></pre>

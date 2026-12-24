@@ -42,6 +42,9 @@ body {
   -webkit-tap-highlight-color: transparent;
   text-align: left;
 }
+.voice-controls { display: flex; gap: 6px; flex-wrap: wrap; }
+.voice-controls button { min-height: 44px; flex: auto; }
+#voiceSteps { margin: 0; overflow-wrap: anywhere; }
 .voice-talk:hover { border-color: var(--line-strong); }
 .voice-talk.is-recording {
   border-color: var(--mint);
